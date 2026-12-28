@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>GM Lift admin</title>
+<style>body{font:16px system-ui;background:#0b1433;color:#fff;max-width:520px;margin:auto;padding:20px}input,textarea,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border-radius:8px;border:0}button{background:#d9ab45;color:#000;font-weight:700}#app{display:none}figure{margin:12px 0}img{width:100%;border-radius:8px}#msg{color:#ffd97a}</style>
+<h1>GM Lift admin</h1><p id="msg" role="status"></p>
+<form id="login"><input id="em" type="email" placeholder="Email" required><input id="pw" type="password" placeholder="Password" required><button>Log in</button></form>
+<div id="app">
+<form id="edit"><label>Starting price (₹)<input id="price"></label><label>Phone 1 (10 digits, WhatsApp)<input id="phone1" pattern="[0-9]{10}" required></label><label>Phone 2<input id="phone2" pattern="[0-9]{10}" required></label><label>Notice banner (blank hides it)<textarea id="notice"></textarea></label><button>Save changes</button></form>
+<h2>Offers</h2><form id="offer"><input id="ot" placeholder="Offer title" required><textarea id="od" placeholder="Details"></textarea><label>Ends on (optional)<input id="oe" type="date"></label><label>Offer image (optional)<input id="of" type="file" accept="image/jpeg,image/png,image/webp"></label><button>Publish offer</button></form><div id="offers"></div>
+<h2>Website photos</h2><div id="slots"></div><h2>Gallery</h2><form id="up"><input id="file" type="file" accept="image/jpeg,image/png,image/webp" required><input id="cap" placeholder="Caption"><button>Add photo</button></form><div id="list"></div><button id="out">Log out</button></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script><script src="config.js"></script>
+<script>
+const $=i=>document.getElementById(i),say=t=>$('msg').textContent=t,F=['price','phone1','phone2','notice'];
+let db;try{db=supabase.createClient(CFG.url,CFG.key)}catch(e){say('Add your Supabase URL and key in config.js first.')}
+const ok=r=>{if(r.error){say(r.error.message);throw r.error}return r.data};
+async function show(){const s=ok(await db.auth.getSession()).session;$('login').style.display=s?'none':'block';$('app').style.display=s?'block':'none';if(!s)return;
+ const d=ok(await db.from('site').select().single());F.forEach(k=>$(k).value=d[k]||'');extra();
+ $('list').replaceChildren(...ok(await db.from('photos').select().order('id',{ascending:false})).map(p=>{const f=document.createElement('figure'),i=new Image(),b=document.createElement('button');i.src=db.storage.from('gallery').getPublicUrl(p.path).data.publicUrl;i.alt=p.caption;b.textContent='Delete '+(p.caption||'photo');
+ b.onclick=async()=>{if(b.dataset.sure){ok(await db.storage.from('gallery').remove([p.path]));ok(await db.from('photos').delete().eq('id',p.id));show()}else{b.dataset.sure=1;b.textContent='Tap again to delete'}};f.append(i,b);return f}))}
+$('login').onsubmit=async e=>{e.preventDefault();ok(await db.auth.signInWithPassword({email:$('em').value,password:$('pw').value}));say('');show()};
+$('edit').onsubmit=async e=>{e.preventDefault();const r=ok(await db.from('site').update(Object.fromEntries(F.map(k=>[k,$(k).value.trim()]))).eq('id',1).select());say(r.length?'Saved.':'This account is not allowed to edit.')};
+$('up').onsubmit=async e=>{e.preventDefault();const f=$('file').files[0],path=Date.now()+'.'+f.type.split('/')[1];say('Uploading…');ok(await db.storage.from('gallery').upload(path,f));ok(await db.from('photos').insert({path,caption:$('cap').value}));e.target.reset();say('Photo added.');show()};
+$('out').onclick=async()=>{await db.auth.signOut();show()};
+const url=p=>db.storage.from('gallery').getPublicUrl(p).data.publicUrl;
+async function put(f){const path=Date.now()+'.'+f.type.split('/')[1];say('Uploading…');ok(await db.storage.from('gallery').upload(path,f));return path}
+const drop=async p=>{if(p)ok(await db.storage.from('gallery').remove([p]))};
+const el=(t,x)=>Object.assign(document.createElement(t),x);
+const SLOTS={cabin0:'Gold hairline cabin (also the home hero)',cabin1:'Silver hairline cabin',cabin2:'Rose hairline cabin',cabin3:'Floral gold cabin',cabin4:'Orange cabin',cabin5:'Red cabin',cabin6:'Blue cabin',cabin7:'Yellow cabin'};
+async function extra(){
+ const im=ok(await db.from('images').select());
+ $('slots').replaceChildren(...Object.entries(SLOTS).map(([slot,name])=>{const cur=im.find(x=>x.slot===slot),f=el('figure'),i=el('input',{type:'file',accept:'image/jpeg,image/png,image/webp'});
+  i.onchange=async()=>{const path=await put(i.files[0]);ok(await db.from('images').upsert({slot,path}));await drop(cur?.path);say(name+' changed.');extra()};
+  f.append(el('b',{textContent:name}),cur?el('img',{src:url(cur.path),alt:name}):el('div',{textContent:'Original photo in use'}),i);
+  if(cur){const b=el('button',{textContent:'Restore original'});b.onclick=async()=>{ok(await db.from('images').delete().eq('slot',slot));await drop(cur.path);extra()};f.append(b)}return f}));
+ $('offers').replaceChildren(...ok(await db.from('offers').select().order('id',{ascending:false})).map(o=>{const b=el('button',{textContent:'Remove offer: '+o.title});
+  b.onclick=async()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to remove';return}ok(await db.from('offers').delete().eq('id',o.id));await drop(o.path);extra()};return b}))}
+$('offer').onsubmit=async e=>{e.preventDefault();const f=$('of').files[0];const path=f?await put(f):null;ok(await db.from('offers').insert({title:$('ot').value,detail:$('od').value,ends:$('oe').value||null,path}));e.target.reset();say('Offer published.');extra()};
+if(db)show();
+</script></html>
